@@ -2,12 +2,14 @@
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
 import { useAuth } from './AuthContext'
+import { ORIGIN_QUANTUM_BACKENDS, OriginQuantumBackend } from '../lib/originQuantum'
+import { QUANTUM_PROVIDERS } from '../lib/providers'
 
 export interface QuantumCircuit {
   id: string
   name: string
   description: string
-  framework: 'qiskit' | 'cirq' | 'braket' | 'pennylane' | 'qasm'
+  framework: 'qiskit' | 'cirq' | 'braket' | 'pennylane' | 'qasm' | 'qpanda' | 'qrunes'
   code: string
   qubits: number
   gates: number
@@ -32,8 +34,28 @@ export interface QuantumCircuit {
   tags: string[]
   status: 'active' | 'deprecated' | 'beta'
   version: string
+  provider: string
   createdAt: Date
   updatedAt: Date
+}
+
+export interface QuantumBackend {
+  id: string
+  providerId: string
+  providerName: string
+  name: string
+  type: 'qpu' | 'simulator'
+  qubits: number
+  status: 'online' | 'calibration' | 'offline' | 'maintenance'
+  tier: 'free' | 'standard' | 'pro' | 'enterprise'
+  technology: string
+  pricing: {
+    model: 'free' | 'pay_per_use' | 'subscription'
+    amount: number
+    currency: string
+    unit: string
+  }
+  features: string[]
 }
 
 export interface QuantumModel {
@@ -79,17 +101,26 @@ export interface QuantumAnalytics {
     calls: number
     revenue: number
   }[]
+  providerStats: {
+    provider: string
+    jobs: number
+    revenue: number
+  }[]
 }
 
 interface QuantumContextType {
   circuits: QuantumCircuit[]
   models: QuantumModel[]
+  backends: QuantumBackend[]
+  providers: typeof QUANTUM_PROVIDERS
   analytics: QuantumAnalytics | null
   selectedCircuit: QuantumCircuit | null
   loading: boolean
   searchQuery: string
   filters: {
     framework: string[]
+    provider: string[]
+    backendType: string[]
     priceType: string[]
     category: string[]
     priceRange: [number, number]
@@ -102,13 +133,15 @@ interface QuantumContextType {
   deleteCircuit: (id: string) => Promise<boolean>
   deployCircuit: (id: string) => Promise<{ apiUrl: string; documentation: string }>
   runCircuit: (id: string, parameters: Record<string, any>) => Promise<any>
-  simulateCircuit: (code: string, backend: string) => Promise<{ result: any; metrics: any }>
+  simulateCircuit: (code: string, backend: string, provider?: string) => Promise<{ result: any; metrics: any }>
+  runOnBackend: (circuitId: string, backendId: string, options?: Record<string, any>) => Promise<any>
   generateAPI: (circuitId: string) => Promise<{
     restApi: string
     graphql: string
     sdk: string
     documentation: string
   }>
+  getBackends: (providerId?: string) => QuantumBackend[]
 }
 
 const QuantumContext = createContext<QuantumContextType | undefined>(undefined)
@@ -117,16 +150,51 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const [circuits, setCircuits] = useState<QuantumCircuit[]>([])
   const [models, setModels] = useState<QuantumModel[]>([])
+  const [backends, setBackends] = useState<QuantumBackend[]>([])
   const [analytics, setAnalytics] = useState<QuantumAnalytics | null>(null)
   const [selectedCircuit, setSelectedCircuit] = useState<QuantumCircuit | null>(null)
   const [loading, setLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [filters, setFiltersState] = useState<QuantumContextType['filters']>({
     framework: [],
+    provider: [],
+    backendType: [],
     priceType: [],
     category: [],
     priceRange: [0, 1000]
   })
+
+  // Initialize backends from providers
+  useEffect(() => {
+    const allBackends: QuantumBackend[] = []
+    
+    QUANTUM_PROVIDERS.forEach(provider => {
+      provider.backends.forEach(backend => {
+        allBackends.push({
+          id: backend.id,
+          providerId: provider.id,
+          providerName: provider.name,
+          name: backend.name,
+          type: backend.type,
+          qubits: backend.qubits,
+          status: backend.status,
+          tier: backend.pricing.model === 'free' ? 'free' : 
+                backend.pricing.unit === 'per_shot' ? 'enterprise' : 
+                backend.pricing.amount > 1 ? 'pro' : 'standard',
+          technology: backend.qubitsTechnology,
+          pricing: {
+            model: backend.pricing.model,
+            amount: backend.pricing.amount,
+            currency: backend.pricing.currency,
+            unit: backend.pricing.unit
+          },
+          features: provider.features
+        })
+      })
+    })
+    
+    setBackends(allBackends)
+  }, [])
 
   // Mock data initialization
   useEffect(() => {
@@ -153,6 +221,7 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
         tags: ['search', 'optimization', 'database'],
         status: 'active',
         version: '1.2.0',
+        provider: 'origin_quantum',
         createdAt: new Date('2024-01-15'),
         updatedAt: new Date('2024-11-20')
       },
@@ -178,6 +247,7 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
         tags: ['machine-learning', 'classification', 'hybrid'],
         status: 'active',
         version: '2.1.0',
+        provider: 'origin_quantum',
         createdAt: new Date('2024-03-10'),
         updatedAt: new Date('2024-11-18')
       },
@@ -203,8 +273,61 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
         tags: ['chemistry', 'vqe', 'molecular'],
         status: 'beta',
         version: '0.9.0',
+        provider: 'origin_quantum',
         createdAt: new Date('2024-05-22'),
         updatedAt: new Date('2024-11-22')
+      },
+      {
+        id: '4',
+        name: 'OriginQ Bell State',
+        description: 'Basic Bell state preparation on Wukong quantum computer',
+        framework: 'qpanda',
+        code: 'import QPanda as qp\n# Bell state circuit',
+        qubits: 2,
+        gates: 3,
+        depth: 3,
+        creator: 'Origin Quantum',
+        price: { type: 'per-call', amount: 0.01, currency: 'CNY' },
+        benchmarks: {
+          speed: 9.8,
+          accuracy: 9.9,
+          quantumAdvantage: 8.5,
+          circuitEfficiency: 9.9,
+          noiseTolerance: 9.0
+        },
+        usage: { calls: 45670, revenue: 456.70 },
+        tags: ['tutorial', 'fundamental', 'bell-state'],
+        status: 'active',
+        version: '1.0.0',
+        provider: 'origin_quantum',
+        createdAt: new Date('2024-02-01'),
+        updatedAt: new Date('2024-11-15')
+      },
+      {
+        id: '5',
+        name: 'VQNet Image Classifier',
+        description: 'Quantum neural network for image classification using VQNet',
+        framework: 'qpanda',
+        code: 'import VQNet as vqn\n# VQNet ML model',
+        qubits: 8,
+        gates: 20,
+        depth: 25,
+        creator: 'Origin Quantum AI',
+        price: { type: 'subscription', amount: 99.99, currency: 'CNY' },
+        benchmarks: {
+          speed: 7.5,
+          accuracy: 9.4,
+          quantumAdvantage: 9.1,
+          circuitEfficiency: 8.0,
+          noiseTolerance: 7.8
+        },
+        usage: { calls: 6780, revenue: 1356.00 },
+        tags: ['machine-learning', 'classification', 'vqnet'],
+        status: 'active',
+        version: '1.5.0',
+        provider: 'origin_quantum',
+        createdAt: new Date('2024-04-15'),
+        updatedAt: new Date('2024-11-10')
       }
     ]
 
@@ -226,12 +349,19 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
         { framework: 'Cirq', count: 298, growth: 8.3 },
         { framework: 'PennyLane', count: 187, growth: 15.7 },
         { framework: 'Braket', count: 156, growth: 6.9 },
-        { framework: 'QASM', count: 89, growth: 3.2 }
+        { framework: 'QPanda', count: 89, growth: 25.2 },
+        { framework: 'QASM', count: 61, growth: 3.2 }
       ],
       topPerformers: [
         { id: '1', name: 'Grover\'s Search Algorithm', calls: 15420, revenue: 771.00 },
-        { id: '4', name: 'Quantum Annealing TSP Solver', calls: 12890, revenue: 1933.50 },
+        { id: '4', name: 'OriginQ Bell State', calls: 45670, revenue: 456.70 },
         { id: '2', name: 'Variational Classifier', calls: 8930, revenue: 1348.50 }
+      ],
+      providerStats: [
+        { provider: 'Origin Quantum', jobs: 89540, revenue: 45670.00 },
+        { provider: 'IBM Quantum', jobs: 67890, revenue: 12340.00 },
+        { provider: 'Amazon Braket', jobs: 34560, revenue: 8920.00 },
+        { provider: 'Others', jobs: 12340, revenue: 3450.00 }
       ]
     }
 
@@ -311,19 +441,45 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const simulateCircuit = async (code: string, backend: string): Promise<{ result: any; metrics: any }> => {
+  const simulateCircuit = async (code: string, backend: string, provider?: string): Promise<{ result: any; metrics: any }> => {
     // Simulate circuit simulation
     await new Promise(resolve => setTimeout(resolve, 1000))
     
+    const providerName = provider || 'origin_quantum'
+    
     return {
-      result: { measurements: [0, 1, 0, 1], fidelity: 0.987 },
+      result: { 
+        measurements: [0, 1, 0, 1], 
+        fidelity: 0.987,
+        provider: providerName
+      },
       metrics: {
         qubits: 4,
         gates: 8,
         depth: 12,
         fidelity: 0.987,
-        executionTime: 0.156
+        executionTime: 0.156,
+        backend: backend
       }
+    }
+  }
+
+  const runOnBackend = async (circuitId: string, backendId: string, options?: Record<string, any>): Promise<any> => {
+    // Simulate running on specific backend (e.g., Origin Quantum Wukong)
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    
+    const backend = backends.find(b => b.id === backendId)
+    
+    return {
+      jobId: `job_${Date.now()}`,
+      status: 'completed',
+      result: {
+        histogram: { '00': 0.5, '11': 0.5 },
+        executionTime: backend?.type === 'qpu' ? 1250 : 250,
+        queueTime: backend?.type === 'qpu' ? 300 : 5
+      },
+      backend: backendId,
+      provider: backend?.providerName || 'Unknown'
     }
   }
 
@@ -344,9 +500,18 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const getBackends = (providerId?: string): QuantumBackend[] => {
+    if (providerId) {
+      return backends.filter(b => b.providerId === providerId)
+    }
+    return backends
+  }
+
   const value: QuantumContextType = {
     circuits,
     models,
+    backends,
+    providers: QUANTUM_PROVIDERS,
     analytics,
     selectedCircuit,
     loading,
@@ -361,7 +526,9 @@ export function QuantumProvider({ children }: { children: ReactNode }) {
     deployCircuit,
     runCircuit,
     simulateCircuit,
-    generateAPI
+    runOnBackend,
+    generateAPI,
+    getBackends
   }
 
   return (

@@ -3,6 +3,7 @@ import { FeaturesSection } from '@/components/sections/FeaturesSection'
 import { MarketplacePreview } from '@/components/sections/MarketplacePreview'
 import { StatsSection } from '@/components/sections/StatsSection'
 import { CTA } from '@/components/sections/CTA'
+import ProvidersSection from '@/components/sections/ProvidersSection'
 
 export default function HomePage() {
   return (
@@ -20,6 +21,7 @@ export default function HomePage() {
       <div className="relative z-10">
         <HeroSection />
         <FeaturesSection />
+        <ProvidersSection />
         <MarketplacePreview />
         <StatsSection />
         <CTA />
